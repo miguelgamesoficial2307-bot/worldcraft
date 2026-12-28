@@ -2,11 +2,10 @@
 
 This project was built with [Lovable](https://lovable.dev).
 
-**Live app**: https://worldcrafr.lovable.app
+**jogue via web**: https://worldcrafr.lovable.app
 
 ## Build with Lovable
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/7af3bb28-b9a1-45a0-846a-00f9b816c2cb).
 
 - **Ship faster**: describe what you want to build and Lovable handles the code.
 - **Stay in sync**: every change made in Lovable is committed straight to this repository.
