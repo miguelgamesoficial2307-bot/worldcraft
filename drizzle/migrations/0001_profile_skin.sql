@@ -1,0 +1,1 @@
+ALTER TABLE public.profiles ADD COLUMN skin smallint NOT NULL DEFAULT 0 CHECK (skin >= 0 AND skin < 16);

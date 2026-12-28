@@ -8,6 +8,13 @@
       "when": 1798489024741,
       "tag": "0000_worldcraft_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798490466223,
+      "tag": "0001_profile_skin",
+      "breakpoints": true
     }
   ]
 }

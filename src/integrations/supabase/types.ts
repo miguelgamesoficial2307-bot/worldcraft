@@ -72,17 +72,20 @@ export type Database = {
         Row: {
           created_at: string
           id: string
+          skin: number
           username: string
         }
         ComputedFields: never
         Insert: {
           created_at?: string
           id: string
+          skin?: number
           username: string
         }
         Update: {
           created_at?: string
           id?: string
+          skin?: number
           username?: string
         }
         Relationships: []

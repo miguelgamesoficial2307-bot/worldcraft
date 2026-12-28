@@ -1,6 +1,10 @@
 # Roadmap
-- [x] Contas (e-mail + Google), mundos salvos e multijogador (banco de dados)
-- [x] Motor do jogo: mundo de blocos, física, sobrevivência, inventário
-- [x] Telas: login, menu de mundos, HUD
-- [ ] Verificar no navegador: login, menu, quebrar/colocar blocos, salvar e multijogador com dois jogadores
-- [ ] Gerar o arquivo .exe para Windows (ainda não iniciado)
+- [x] Contas (e-mail + Google), mundos salvos e multijogador
+- [x] Motor do jogo, telas e HUD
+- [ ] Gráficos melhores (sombreamento nos cantos, nuvens, pôr do sol, mão, animação)
+- [ ] Contador de FPS no canto
+- [ ] Armaduras
+- [ ] Skins
+- [ ] F5 muda a visão; conferir voo com dois toques no Espaço
+- [ ] Verificar no navegador com uma conta de teste
+- [ ] Gerar o .exe para Windows

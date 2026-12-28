@@ -202,7 +202,43 @@ function toolIcon(ctx: CanvasRenderingContext2D, head: string, kind: "pickaxe" |
   }
 }
 
+function armorIcon(ctx: CanvasRenderingContext2D, color: string, shade: string, slot: number) {
+  ctx.fillStyle = color;
+  if (slot === 0) {
+    ctx.fillRect(3, 3, 10, 6);
+    ctx.fillRect(3, 9, 3, 4);
+    ctx.fillRect(10, 9, 3, 4);
+  } else if (slot === 1) {
+    ctx.fillRect(4, 3, 8, 11);
+    ctx.fillRect(1, 3, 3, 5);
+    ctx.fillRect(12, 3, 3, 5);
+  } else if (slot === 2) {
+    ctx.fillRect(4, 2, 8, 4);
+    ctx.fillRect(4, 6, 3, 8);
+    ctx.fillRect(9, 6, 3, 8);
+  } else {
+    ctx.fillRect(2, 5, 4, 6);
+    ctx.fillRect(2, 11, 6, 3);
+    ctx.fillRect(9, 5, 4, 6);
+    ctx.fillRect(9, 11, 6, 3);
+  }
+  ctx.fillStyle = shade;
+  if (slot === 0) ctx.fillRect(6, 9, 4, 1);
+  else if (slot === 1) ctx.fillRect(7, 3, 2, 3);
+  else if (slot === 2) ctx.fillRect(4, 5, 8, 1);
+  else {
+    ctx.fillRect(2, 13, 6, 1);
+    ctx.fillRect(9, 13, 6, 1);
+  }
+}
+
 function drawItem(ctx: CanvasRenderingContext2D, id: number): void {
+  const armor = itemDef(id)?.armor;
+  if (armor) {
+    if (armor.tier === "iron") armorIcon(ctx, "#d8d8de", "#8e8e98", armor.slot);
+    else armorIcon(ctx, "#58d8e4", "#2a98a8", armor.slot);
+    return;
+  }
   const blob = (color: string, hi: string) => {
     ctx.fillStyle = color;
     ctx.fillRect(4, 5, 8, 7);

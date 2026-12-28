@@ -12,6 +12,14 @@ export const I = {
   COAL: 112,
   IRON_INGOT: 113,
   DIAMOND: 114,
+  IRON_HELMET: 120,
+  IRON_CHEST: 121,
+  IRON_LEGS: 122,
+  IRON_BOOTS: 123,
+  DIAMOND_HELMET: 124,
+  DIAMOND_CHEST: 125,
+  DIAMOND_LEGS: 126,
+  DIAMOND_BOOTS: 127,
 } as const;
 
 export interface ItemDef {
@@ -23,6 +31,8 @@ export interface ItemDef {
   tool?: { kind: ToolKind; tier: number };
   /** Hunger points restored. */
   food?: number;
+  /** Armor piece: slot 0 head, 1 chest, 2 legs, 3 feet. */
+  armor?: { slot: number; points: number; tier: "iron" | "diamond" };
 }
 
 const list: ItemDef[] = [];
@@ -42,6 +52,14 @@ list.push(
   { id: I.COAL, name: "Carvão", stack: 64 },
   { id: I.IRON_INGOT, name: "Barra de ferro", stack: 64 },
   { id: I.DIAMOND, name: "Diamante", stack: 64 },
+  { id: I.IRON_HELMET, name: "Capacete de ferro", stack: 1, armor: { slot: 0, points: 2, tier: "iron" } },
+  { id: I.IRON_CHEST, name: "Peitoral de ferro", stack: 1, armor: { slot: 1, points: 6, tier: "iron" } },
+  { id: I.IRON_LEGS, name: "Calças de ferro", stack: 1, armor: { slot: 2, points: 5, tier: "iron" } },
+  { id: I.IRON_BOOTS, name: "Botas de ferro", stack: 1, armor: { slot: 3, points: 2, tier: "iron" } },
+  { id: I.DIAMOND_HELMET, name: "Capacete de diamante", stack: 1, armor: { slot: 0, points: 3, tier: "diamond" } },
+  { id: I.DIAMOND_CHEST, name: "Peitoral de diamante", stack: 1, armor: { slot: 1, points: 8, tier: "diamond" } },
+  { id: I.DIAMOND_LEGS, name: "Calças de diamante", stack: 1, armor: { slot: 2, points: 6, tier: "diamond" } },
+  { id: I.DIAMOND_BOOTS, name: "Botas de diamante", stack: 1, armor: { slot: 3, points: 3, tier: "diamond" } },
 );
 
 const byId = new Map<number, ItemDef>(list.map((i) => [i.id, i]));
@@ -119,4 +137,12 @@ export const RECIPES: Recipe[] = [
     output: { id: B.BRICK, count: 4 },
   },
   { inputs: [{ id: I.IRON_INGOT, count: 4 }], output: { id: B.IRON_BLOCK, count: 1 } },
+  { inputs: [{ id: I.IRON_INGOT, count: 5 }], output: { id: I.IRON_HELMET, count: 1 } },
+  { inputs: [{ id: I.IRON_INGOT, count: 8 }], output: { id: I.IRON_CHEST, count: 1 } },
+  { inputs: [{ id: I.IRON_INGOT, count: 7 }], output: { id: I.IRON_LEGS, count: 1 } },
+  { inputs: [{ id: I.IRON_INGOT, count: 4 }], output: { id: I.IRON_BOOTS, count: 1 } },
+  { inputs: [{ id: I.DIAMOND, count: 5 }], output: { id: I.DIAMOND_HELMET, count: 1 } },
+  { inputs: [{ id: I.DIAMOND, count: 8 }], output: { id: I.DIAMOND_CHEST, count: 1 } },
+  { inputs: [{ id: I.DIAMOND, count: 7 }], output: { id: I.DIAMOND_LEGS, count: 1 } },
+  { inputs: [{ id: I.DIAMOND, count: 4 }], output: { id: I.DIAMOND_BOOTS, count: 1 } },
 ];

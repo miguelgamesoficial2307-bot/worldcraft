@@ -41,6 +41,13 @@ export function fallDamage(distance: number): number {
   return distance > SAFE_FALL ? Math.floor(distance - SAFE_FALL) : 0;
 }
 
+/** Each armor point blocks 4% of a hit, up to 80% with a full diamond set. */
+export const ARMOR_PER_POINT = 0.04;
+
+export function reduceDamage(amount: number, armor: number): number {
+  return amount * (1 - Math.min(20, Math.max(0, armor)) * ARMOR_PER_POINT);
+}
+
 export function damage(v: Vitals, amount: number): void {
   v.health = Math.max(0, v.health - amount);
 }

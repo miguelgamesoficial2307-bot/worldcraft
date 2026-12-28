@@ -115,3 +115,31 @@ describe("world", () => {
     expect(body.y).toBeLessThan(CH);
   });
 });
+
+describe("armor", () => {
+  it("a full iron set blocks 60% of a hit and a full diamond set 80%", async () => {
+    const { reduceDamage } = await import("@/game/sim/survival");
+    const { armorPoints, createInventory: mk, INV_SIZE } = await import("@/game/sim/inventory");
+    const iron = mk();
+    [I.IRON_HELMET, I.IRON_CHEST, I.IRON_LEGS, I.IRON_BOOTS].forEach((id, i) => {
+      iron[INV_SIZE + i] = { id, count: 1 };
+    });
+    expect(armorPoints(iron)).toBe(15);
+    expect(reduceDamage(10, armorPoints(iron))).toBeCloseTo(4);
+    expect(reduceDamage(10, 20)).toBeCloseTo(2);
+    expect(reduceDamage(10, 0)).toBe(10);
+  });
+
+  it("armor slots only take the matching piece and loose items never land there", async () => {
+    const { moveSlot, createInventory: mk, INV_SIZE, TOTAL_SIZE } = await import("@/game/sim/inventory");
+    const inv = mk();
+    inv[0] = { id: I.IRON_BOOTS, count: 1 };
+    inv[1] = { id: B.DIRT, count: 5 };
+    expect(moveSlot(inv, 0, INV_SIZE)).toBe(false);
+    expect(moveSlot(inv, 1, INV_SIZE + 3)).toBe(false);
+    expect(moveSlot(inv, 0, INV_SIZE + 3)).toBe(true);
+    expect(inv[INV_SIZE + 3]).toEqual({ id: I.IRON_BOOTS, count: 1 });
+    expect(addItem(inv, B.STONE, 64 * 40)).toBe(64 * 5);
+    for (let i = INV_SIZE; i < TOTAL_SIZE - 1; i++) expect(inv[i]).toBeNull();
+  });
+});

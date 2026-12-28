@@ -1,4 +1,4 @@
-import { B, SEE_THROUGH, TILE_BOTTOM, TILE_SIDE, TILE_TOP } from "./blocks";
+import { B, OCCLUDES, SEE_THROUGH, TILE_BOTTOM, TILE_SIDE, TILE_TOP } from "./blocks";
 import { CH, CS, type Chunk, type World } from "./world";
 
 export const ATLAS_TILES = 8;
@@ -74,6 +74,10 @@ const UV_U = [0, 1, 1, 0];
 const UV_V = [0, 0, 1, 1];
 const TILE = 1 / ATLAS_TILES;
 const INSET = 0.0015;
+/** Corner brightness by how many of the 3 touching blocks are solid. */
+const AO = [0.5, 0.68, 0.84, 1];
+const ao = [3, 3, 3, 3];
+const near: (Chunk | undefined)[] = new Array<Chunk | undefined>(9);
 
 export interface ChunkMeshData {
   opaque: MeshData | null;
@@ -91,6 +95,16 @@ export function meshChunk(world: World, c: Chunk): ChunkMeshData {
   const zp = world.get(c.cx, c.cz + 1);
   const zn = world.get(c.cx, c.cz - 1);
   const maxY = Math.min(CH - 1, c.maxY);
+  for (let dz = -1; dz <= 1; dz++)
+    for (let dx = -1; dx <= 1; dx++) near[(dz + 1) * 3 + dx + 1] = world.get(c.cx + dx, c.cz + dz);
+  near[4] = c;
+  /** 1 when the block at chunk-local coordinates (may reach into neighbours) casts corner shade. */
+  const occ = (x: number, y: number, z: number): number => {
+    if (y < 0 || y >= CH) return 0;
+    if (x >= 0 && x < CS && z >= 0 && z < CS) return OCCLUDES[data[(y * CS + z) * CS + x]!]!;
+    const n = near[((z >> 4) + 1) * 3 + (x >> 4) + 1];
+    return n ? OCCLUDES[n.data[(y * CS + (z & 15)) * CS + (x & 15)]!]! : 0;
+  };
 
   for (let y = 0; y <= maxY; y++) {
     for (let z = 0; z < CS; z++) {
@@ -128,7 +142,36 @@ export function meshChunk(world: World, c: Chunk): ChunkMeshData {
 
           let light = SHADE[d]!;
           if (ay <= top) light *= Math.max(0.28, 0.6 - (top - ay) * 0.03);
-          const col = Math.round(light * 255);
+          let flip = false;
+          if (isWater) {
+            ao[0] = ao[1] = ao[2] = ao[3] = 3;
+          } else {
+            const axis = d >> 1;
+            for (let k = 0; k < 4; k++) {
+              const o = 3 + k * 3;
+              const sx = dir[o]! * 2 - 1;
+              const sy = dir[o + 1]! * 2 - 1;
+              const sz = dir[o + 2]! * 2 - 1;
+              let s1: number;
+              let s2: number;
+              let cn: number;
+              if (axis === 0) {
+                s1 = occ(ax, ay + sy, az);
+                s2 = occ(ax, ay, az + sz);
+                cn = occ(ax, ay + sy, az + sz);
+              } else if (axis === 1) {
+                s1 = occ(ax + sx, ay, az);
+                s2 = occ(ax, ay, az + sz);
+                cn = occ(ax + sx, ay, az + sz);
+              } else {
+                s1 = occ(ax + sx, ay, az);
+                s2 = occ(ax, ay + sy, az);
+                cn = occ(ax + sx, ay + sy, az);
+              }
+              ao[k] = s1 && s2 ? 0 : 3 - s1 - s2 - cn;
+            }
+            flip = ao[0]! + ao[2]! < ao[1]! + ao[3]!;
+          }
           const tile = d === 2 ? TILE_TOP[id]! : d === 3 ? TILE_BOTTOM[id]! : TILE_SIDE[id]!;
           const u0 = (tile % ATLAS_TILES) * TILE;
           const v0 = 1 - (Math.floor(tile / ATLAS_TILES) + 1) * TILE;
@@ -137,8 +180,11 @@ export function meshChunk(world: World, c: Chunk): ChunkMeshData {
           if ((buf.n + 4) * 3 > buf.pos.length) buf.grow();
           let p = buf.n * 3;
           let u = buf.n * 2;
-          for (let k = 0; k < 4; k++) {
+          for (let i = 0; i < 4; i++) {
+            // Start one corner later when that makes the shading split along the brighter diagonal.
+            const k = flip ? (i + 1) & 3 : i;
             const o = 3 + k * 3;
+            const col = Math.round(light * AO[ao[k]!]! * 255);
             buf.pos[p] = x + dir[o]!;
             buf.pos[p + 1] = y + dir[o + 1]! * h;
             buf.pos[p + 2] = z + dir[o + 2]!;

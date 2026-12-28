@@ -17,10 +17,20 @@ export interface NetBlock {
   b: number;
 }
 
+export interface NetMeta {
+  name: string;
+  skin: number;
+  armor: number[];
+}
+
+export interface NetPlayer extends NetMeta {
+  id: string;
+}
+
 export interface NetHandlers {
   onState(s: NetState): void;
   onBlock(b: NetBlock): void;
-  onRoster(players: { id: string; name: string }[]): void;
+  onRoster(players: NetPlayer[]): void;
 }
 
 export const MAX_PLAYERS = 8;
@@ -33,7 +43,7 @@ export class Net {
   constructor(
     worldId: string,
     private readonly id: string,
-    name: string,
+    private meta: NetMeta,
     handlers: NetHandlers,
   ) {
     const channel = supabase.channel(`world:${worldId}`, {
@@ -46,16 +56,22 @@ export class Net {
       })
       .on("broadcast", { event: "b" }, ({ payload }) => handlers.onBlock(payload as NetBlock))
       .on("presence", { event: "sync" }, () => {
-        const roster = Object.entries(channel.presenceState<{ name: string }>()).map(
-          ([pid, metas]) => ({ id: pid, name: metas[0]?.name ?? "Jogador" }),
-        );
+        const roster = Object.entries(channel.presenceState<Partial<NetMeta>>()).map(([pid, metas]) => {
+          const m = metas[metas.length - 1];
+          return {
+            id: pid,
+            name: typeof m?.name === "string" ? m.name : "Jogador",
+            skin: Number.isInteger(m?.skin) ? Number(m?.skin) : 0,
+            armor: Array.isArray(m?.armor) ? m.armor.slice(0, 4).map(Number) : [],
+          };
+        });
         this.players = roster.length;
         handlers.onRoster(roster);
       })
       .subscribe((status) => {
         console.log("[net] channel:", status);
         this.ready = status === "SUBSCRIBED";
-        if (this.ready) void channel.track({ name });
+        if (this.ready) void channel.track(this.meta);
       });
     this.channel = channel;
   }
@@ -77,6 +93,12 @@ export class Net {
   sendBlock(x: number, y: number, z: number, b: number): void {
     if (!this.ready || this.players < 2) return;
     void this.channel?.send({ type: "broadcast", event: "b", payload: { x, y, z, b } });
+  }
+
+  /** Appearance changed (rare): tell the others. */
+  setMeta(meta: NetMeta): void {
+    this.meta = meta;
+    if (this.ready) void this.channel?.track(meta);
   }
 
   close(): void {

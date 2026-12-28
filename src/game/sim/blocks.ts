@@ -161,12 +161,15 @@ export const BLOCK_COUNT = BLOCKS.length;
 // Flat lookup tables for hot loops.
 export const SOLID = new Uint8Array(256);
 export const SEE_THROUGH = new Uint8Array(256);
+/** Blocks that darken the corners next to them. */
+export const OCCLUDES = new Uint8Array(256);
 export const TILE_TOP = new Uint8Array(256);
 export const TILE_SIDE = new Uint8Array(256);
 export const TILE_BOTTOM = new Uint8Array(256);
 for (const b of BLOCKS) {
   SOLID[b.id] = b.solid ? 1 : 0;
   SEE_THROUGH[b.id] = b.seeThrough ? 1 : 0;
+  OCCLUDES[b.id] = b.seeThrough ? 0 : 1;
   TILE_TOP[b.id] = b.top;
   TILE_SIDE[b.id] = b.side;
   TILE_BOTTOM[b.id] = b.bottom;
