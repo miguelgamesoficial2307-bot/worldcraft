@@ -1,18 +1,5 @@
 # worldcraft
 
-Progresso salvo
-
-
- 
-Login de jogadores
-
-
- 
-Multijogador
-
-
- faca um jogo parecido com ele e um arquivo exe se posivel com mod criativo e sobrevivencia vida fome inventario itens e blocos faca bem otimizado para pouca ram e cpus antigas
-
 This project was built with [Lovable](https://lovable.dev).
 
 **Live app**: https://worldcrafr.lovable.app
