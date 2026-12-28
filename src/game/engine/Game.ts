@@ -802,9 +802,9 @@ export class Game {
   // ---------- chunks ----------
   private makeMesh(d: MeshData, mat: Material, cx: number, cz: number): Mesh {
     const g = new BufferGeometry();
-    g.setAttribute("position", new BufferAttribute(d.pos, 3).onUpload(freeArray));
-    g.setAttribute("uv", new BufferAttribute(d.uv, 2).onUpload(freeArray));
-    g.setAttribute("color", new BufferAttribute(d.col, 3, true).onUpload(freeArray));
+    g.setAttribute("position", new BufferAttribute(d.pos, 3));
+    g.setAttribute("uv", new BufferAttribute(d.uv, 2));
+    g.setAttribute("color", new BufferAttribute(d.col, 3, true));
     g.setIndex(new BufferAttribute(d.idx, 1));
     g.boundingSphere = new Sphere(new Vector3(8, CH / 2, 8), Math.hypot(8, CH / 2, 8) + 1);
     const m = new Mesh(g, mat);
