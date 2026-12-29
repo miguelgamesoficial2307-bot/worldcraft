@@ -33,11 +33,14 @@ export interface ItemDef {
   food?: number;
   /** Armor piece: slot 0 head, 1 chest, 2 legs, 3 feet. */
   armor?: { slot: number; points: number; tier: "iron" | "diamond" };
+  /** Damage of one hit on a creature. */
+  weapon?: number;
 }
 
 const list: ItemDef[] = [];
 for (const b of BLOCKS) {
-  if (b.id === B.AIR || b.id === B.WATER) continue;
+  // Blocks from the torch onward are not finished yet (no textures), so they are not handed out.
+  if (b.id === B.AIR || b.id === B.WATER || b.id >= B.TORCH) continue;
   list.push({ id: b.id, name: b.name, stack: 64, block: b.id });
 }
 list.push(
@@ -70,7 +73,11 @@ export function itemDef(id: number): ItemDef | undefined {
   return byId.get(id);
 }
 
+export type Station = "bench" | "furnace";
+
 export interface Recipe {
+  /** Block that must be nearby to craft this. */
+  station?: Station;
   inputs: { id: number; count: number }[];
   output: { id: number; count: number };
 }

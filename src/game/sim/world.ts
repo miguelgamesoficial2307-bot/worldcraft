@@ -158,8 +158,6 @@ export class World {
               if (t < 0.5) id = B.COAL_ORE;
               else if (t < 0.85) id = y < 46 ? B.IRON_ORE : B.COAL_ORE;
               else id = y < 18 ? B.DIAMOND_ORE : B.IRON_ORE;
-            } else if (y < 30 && noise3(wx * 0.21, y * 0.21, wz * 0.21, seed + 40) > 0.84) {
-              id = B.PINK_STONE;
             }
           } else if (y < h) {
             id = b === BIOME_DESERT || shallow ? B.SAND : B.DIRT;

@@ -385,7 +385,7 @@ export class Game {
     for (const [k, m] of edits) this.world.edits.set(k, m);
     if (save) this.loadSave(save);
     if (this.o.online) {
-      this.net = new Net(this.o.worldId, this.o.userId, this.o.name, {
+      this.net = new Net(this.o.worldId, this.o.userId, { name: this.o.name, skin: 0, armor: [] }, {
         onState: (s) => this.onRemoteState(s),
         onBlock: (b) => {
           if (Number.isInteger(b.x) && Number.isInteger(b.y) && Number.isInteger(b.z))
