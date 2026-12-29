@@ -26,6 +26,17 @@ export const B = {
   GREEN: 23,
   IRON_BLOCK: 24,
   DIAMOND_ORE: 25,
+  TORCH: 26,
+  BENCH: 27,
+  FURNACE: 28,
+  PINK_STONE: 29,
+  MAGMA: 30,
+  GODS: 31,
+  PORTAL_PINK: 32,
+  PORTAL_MAGMA: 33,
+  PORTAL_GODS: 34,
+  BASALT: 35,
+  CLOUD: 36,
 } as const;
 
 // Atlas tiles (8 per row).
@@ -58,6 +69,18 @@ export const T = {
   IRON_BLOCK: 25,
   DIAMOND_ORE: 26,
   SNOW_SIDE: 27,
+  TORCH: 28,
+  BENCH_TOP: 29,
+  BENCH_SIDE: 30,
+  FURNACE_SIDE: 31,
+  PINK_STONE: 32,
+  MAGMA: 33,
+  GODS: 34,
+  PORTAL_PINK: 35,
+  PORTAL_MAGMA: 36,
+  PORTAL_GODS: 37,
+  BASALT: 38,
+  CLOUD: 39,
 } as const;
 
 export type ToolKind = "pickaxe" | "axe" | "shovel";
@@ -84,6 +107,12 @@ export interface BlockDef {
   /** Minimum tool tier needed to get a drop (0 = hand). */
   minTier: number;
   drop: Drop | null;
+  /** How many blocks its light reaches (0 = none). */
+  light: number;
+  /** Always drawn at full brightness. */
+  glow: boolean;
+  /** Drawn blended, like water. */
+  translucent: boolean;
 }
 
 function def(
@@ -107,6 +136,9 @@ function def(
     tool,
     minTier: 0,
     drop: { id, count: 1 },
+    light: 0,
+    glow: false,
+    translucent: false,
     ...extra,
   };
 }
@@ -125,7 +157,7 @@ export const BLOCKS: BlockDef[] = [
   def(B.DIRT, "Terra", T.DIRT, 0.75, "shovel"),
   def(B.STONE, "Pedra", T.STONE, 7.5, "pickaxe", { minTier: 1, drop: { id: B.COBBLE, count: 1 } }),
   def(B.SAND, "Areia", T.SAND, 0.75, "shovel"),
-  def(B.WATER, "Água", T.WATER, Infinity, null, { solid: false, seeThrough: true, drop: null }),
+  def(B.WATER, "Água", T.WATER, Infinity, null, { solid: false, seeThrough: true, drop: null, translucent: true }),
   def(B.LOG, "Tronco", [T.LOG_TOP, T.LOG_SIDE, T.LOG_TOP], 3, "axe"),
   def(B.LEAVES, "Folhas", T.LEAVES, 0.3, null, { drop: { id: APPLE, count: 1, chance: 0.12 } }),
   def(B.PLANKS, "Tábuas", T.PLANKS, 3, "axe"),
@@ -154,7 +186,29 @@ export const BLOCKS: BlockDef[] = [
     minTier: 3,
     drop: { id: DIAMOND, count: 1 },
   }),
+  def(B.TORCH, "Tocha", T.TORCH, 0.05, null, { solid: false, seeThrough: true, light: 10, glow: true }),
+  def(B.BENCH, "Bancada de trabalho", [T.BENCH_TOP, T.BENCH_SIDE, T.PLANKS], 3, "axe"),
+  def(B.FURNACE, "Fornalha", [T.COBBLE, T.FURNACE_SIDE, T.COBBLE], 10, "pickaxe", { minTier: 1 }),
+  def(B.PINK_STONE, "Pedra rosa", T.PINK_STONE, 12, "pickaxe", { minTier: 3 }),
+  def(B.MAGMA, "Bloco de magma", T.MAGMA, 14, "pickaxe", { minTier: 3, glow: true }),
+  def(B.GODS, "Bloco dos deuses", T.GODS, 20, "pickaxe", { minTier: 4, glow: true }),
+  portal(B.PORTAL_PINK, "Portal rosa", T.PORTAL_PINK),
+  portal(B.PORTAL_MAGMA, "Portal de magma", T.PORTAL_MAGMA),
+  portal(B.PORTAL_GODS, "Portal dos deuses", T.PORTAL_GODS),
+  def(B.BASALT, "Basalto", T.BASALT, 9, "pickaxe", { minTier: 1 }),
+  def(B.CLOUD, "Pedra celeste", T.CLOUD, 6, "pickaxe", { minTier: 1 }),
 ];
+
+function portal(id: number, name: string, tile: number): BlockDef {
+  return def(id, name, tile, 0.6, null, {
+    solid: false,
+    seeThrough: true,
+    translucent: true,
+    glow: true,
+    light: 6,
+    drop: null,
+  });
+}
 
 export const BLOCK_COUNT = BLOCKS.length;
 
@@ -163,6 +217,9 @@ export const SOLID = new Uint8Array(256);
 export const SEE_THROUGH = new Uint8Array(256);
 /** Blocks that darken the corners next to them. */
 export const OCCLUDES = new Uint8Array(256);
+export const LIGHT = new Uint8Array(256);
+export const GLOW = new Uint8Array(256);
+export const TRANSLUCENT = new Uint8Array(256);
 export const TILE_TOP = new Uint8Array(256);
 export const TILE_SIDE = new Uint8Array(256);
 export const TILE_BOTTOM = new Uint8Array(256);
@@ -170,6 +227,9 @@ for (const b of BLOCKS) {
   SOLID[b.id] = b.solid ? 1 : 0;
   SEE_THROUGH[b.id] = b.seeThrough ? 1 : 0;
   OCCLUDES[b.id] = b.seeThrough ? 0 : 1;
+  LIGHT[b.id] = b.light;
+  GLOW[b.id] = b.glow ? 1 : 0;
+  TRANSLUCENT[b.id] = b.translucent ? 1 : 0;
   TILE_TOP[b.id] = b.top;
   TILE_SIDE[b.id] = b.side;
   TILE_BOTTOM[b.id] = b.bottom;

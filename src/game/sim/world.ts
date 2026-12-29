@@ -1,4 +1,4 @@
-import { B } from "./blocks";
+import { B, LIGHT, SEE_THROUGH } from "./blocks";
 import { fbm2, hash2, hash3, noise2, noise3 } from "./rng";
 
 export const CS = 16;
@@ -8,6 +8,26 @@ export const SEA = 28;
 const BIOME_PLAINS = 0;
 const BIOME_DESERT = 1;
 const BIOME_SNOW = 2;
+
+/** Each dimension is a far-away strip of the same world, this many chunks wide. */
+export const DIM_CHUNKS = 4096;
+export const DIM_BLOCKS = DIM_CHUNKS * CS;
+export const DIM_NAMES = ["Mundo normal", "Dimensão Rosa", "Dimensão de Magma", "Dimensão dos Deuses"];
+
+/** 0 = normal world, 1 = pink, 2 = magma, 3 = gods. */
+export function dimOfChunk(cx: number): number {
+  const d = Math.floor((cx + DIM_CHUNKS / 2) / DIM_CHUNKS);
+  return d < 0 ? 0 : d > 3 ? 3 : d;
+}
+
+export function dimOfX(x: number): number {
+  return dimOfChunk(Math.floor(x) >> 4);
+}
+
+/** Where portals lead and where the boss arena is. */
+export function dimCenter(dim: number): { x: number; z: number } {
+  return { x: dim * DIM_BLOCKS + 8, z: 8 };
+}
 
 export function chunkKey(cx: number, cz: number): number {
   return (cx + 32768) * 65536 + (cz + 32768);
@@ -19,6 +39,8 @@ export class Chunk {
   readonly hm = new Int16Array(CS * CS);
   maxY = 0;
   dirty = true;
+  /** Indexes of the light-giving blocks. */
+  lights: number[] = [];
   constructor(
     readonly cx: number,
     readonly cz: number,
@@ -31,7 +53,7 @@ export class Chunk {
       const id = d[(y * CS + z) * CS + x]!;
       if (id !== B.AIR) {
         if (y > this.maxY) this.maxY = y;
-        if (id !== B.WATER && id !== B.GLASS) {
+        if (SEE_THROUGH[id] === 0) {
           top = y;
           break;
         }
@@ -43,6 +65,15 @@ export class Chunk {
   recalcAll(): void {
     this.maxY = 0;
     for (let z = 0; z < CS; z++) for (let x = 0; x < CS; x++) this.recalcColumn(x, z);
+    this.scanLights();
+  }
+
+  scanLights(): void {
+    const out: number[] = [];
+    const d = this.data;
+    const n = Math.min(CH, this.maxY + 1) * CS * CS;
+    for (let i = 0; i < n; i++) if (LIGHT[d[i]!]) out.push(i);
+    this.lights = out;
   }
 }
 
@@ -93,6 +124,11 @@ export class World {
     const bio = this.bio;
     const ox = cx * CS;
     const oz = cz * CS;
+    const dim = dimOfChunk(cx);
+    if (dim > 0) {
+      this.genDim(d, ox, oz, dim);
+      return this.finish(c);
+    }
 
     for (let lz = -2; lz < 18; lz++) {
       for (let lx = -2; lx < 18; lx++) {
@@ -122,6 +158,8 @@ export class World {
               if (t < 0.5) id = B.COAL_ORE;
               else if (t < 0.85) id = y < 46 ? B.IRON_ORE : B.COAL_ORE;
               else id = y < 18 ? B.DIAMOND_ORE : B.IRON_ORE;
+            } else if (y < 30 && noise3(wx * 0.21, y * 0.21, wz * 0.21, seed + 40) > 0.84) {
+              id = B.PINK_STONE;
             }
           } else if (y < h) {
             id = b === BIOME_DESERT || shallow ? B.SAND : B.DIRT;
@@ -174,12 +212,59 @@ export class World {
       }
     }
 
-    const edits = this.edits.get(chunkKey(cx, cz));
-    if (edits) for (const [i, id] of edits) d[i] = id;
+    return this.finish(c);
+  }
 
+  private finish(c: Chunk): Chunk {
+    const k = chunkKey(c.cx, c.cz);
+    const edits = this.edits.get(k);
+    if (edits) for (const [i, id] of edits) c.data[i] = id;
     c.recalcAll();
-    this.chunks.set(chunkKey(cx, cz), c);
+    this.chunks.set(k, c);
     return c;
+  }
+
+  /** Terrain of the three boss dimensions, each with a flat arena at its centre. */
+  private genDim(d: Uint8Array, ox: number, oz: number, dim: number): void {
+    const seed = this.seed + dim * 1000;
+    const base = dim * DIM_BLOCKS;
+    for (let z = 0; z < CS; z++) {
+      for (let x = 0; x < CS; x++) {
+        const wx = ox + x;
+        const wz = oz + z;
+        const rx = wx - base;
+        const dist = Math.hypot(rx - 8, wz - 8);
+        const col = z * CS + x;
+        const flat = dist < 16 ? 0 : dist < 28 ? (dist - 16) / 12 : 1;
+        if (dim === 3) {
+          let m = fbm2(rx / 46, wz / 46, seed, 3);
+          m = Math.max(m, 0.8 - dist / 90);
+          if (m <= 0.52) continue;
+          const t = m - 0.52;
+          const bump = (fbm2(rx / 12, wz / 12, seed + 1, 2) - 0.5) * 4 * flat;
+          const top = Math.floor(40 + Math.min(t * 40, 6) * flat + 2 * (1 - flat) + bump);
+          const bottom = Math.max(1, Math.floor(40 - t * 90));
+          for (let y = bottom; y <= top; y++) {
+            d[y * CS * CS + col] = hash3(wx, y, wz, seed + 5) > 0.985 ? B.GODS : B.CLOUD;
+          }
+          continue;
+        }
+        const rough = (fbm2(rx / 55, wz / 55, seed, 4) - 0.5) * (dim === 1 ? 26 : 36);
+        const h = Math.max(4, Math.min(CH - 20, Math.floor(32 + rough * flat)));
+        const ground = dim === 1 ? B.PINK_STONE : B.BASALT;
+        const ore = dim === 1 ? B.MAGMA : B.GODS;
+        const rarity = dim === 1 ? 0.8 : 0.83;
+        for (let y = 0; y <= h; y++) {
+          let id: number = ground;
+          if (y === 0) id = B.BEDROCK;
+          else if (flat === 1 && y >= 2 && this.isCave(wx, y, wz)) id = B.AIR;
+          else if (y < h - 1 && noise3(wx * 0.25, y * 0.25, wz * 0.25, seed + 5) > rarity) id = ore;
+          d[y * CS * CS + col] = id;
+        }
+        // Magma lakes fill the low ground of the magma dimension.
+        if (dim === 2) for (let y = h + 1; y <= 26; y++) d[y * CS * CS + col] = B.MAGMA;
+      }
+    }
   }
 
   unload(cx: number, cz: number): void {
@@ -236,8 +321,11 @@ export class World {
     const touched: [number, number][] = [];
     const c = this.chunks.get(k);
     if (!c) return touched;
+    const old = c.data[idx]!;
     c.data[idx] = id;
     c.recalcColumn(lx, lz);
+    const lit = LIGHT[old]! > 0 || LIGHT[id]! > 0;
+    if (lit) c.scanLights();
     const mark = (ax: number, az: number) => {
       const n = this.get(ax, az);
       if (n) {
@@ -250,6 +338,13 @@ export class World {
     if (lx === 15) mark(cx + 1, cz);
     if (lz === 0) mark(cx, cz - 1);
     if (lz === 15) mark(cx, cz + 1);
+    if (lit) {
+      // Light reaches into every neighbour.
+      for (let dz = -1; dz <= 1; dz++)
+        for (let dx = -1; dx <= 1; dx++)
+          if ((dx !== 0 || dz !== 0) && !touched.some((t) => t[0] === cx + dx && t[1] === cz + dz))
+            mark(cx + dx, cz + dz);
+    }
     return touched;
   }
 

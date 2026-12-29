@@ -107,7 +107,15 @@ export function eat(v: Vitals, itemId: number): boolean {
   return true;
 }
 
-const TIER_SPEED = [1, 2.5, 4, 6];
+const TIER_SPEED = [1, 2.5, 4, 6, 9];
+
+/** Damage of one hit on a creature with the held item. */
+export function attackDamage(heldItemId: number | null): number {
+  const def = heldItemId == null ? undefined : itemDef(heldItemId);
+  if (def?.weapon) return def.weapon;
+  if (def?.tool) return 1 + def.tool.tier;
+  return 1;
+}
 
 /** Seconds to break a block with the held item. Infinity = cannot be broken. */
 export function breakTime(blockId: number, heldItemId: number | null): number {

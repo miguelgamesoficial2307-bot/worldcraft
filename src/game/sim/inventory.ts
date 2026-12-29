@@ -1,4 +1,7 @@
-import { itemDef, type Recipe } from "./items";
+import { itemDef, type Recipe, type Station } from "./items";
+
+/** Which crafting stations are within reach. */
+export type Stations = Partial<Record<Station, boolean>>;
 
 export type Slot = { id: number; count: number } | null;
 export const INV_SIZE = 36;
@@ -70,13 +73,14 @@ export function takeFromSlot(inv: Slot[], index: number, count: number): boolean
   return true;
 }
 
-export function canCraft(inv: Slot[], recipe: Recipe): boolean {
+export function canCraft(inv: Slot[], recipe: Recipe, stations: Stations = {}): boolean {
+  if (recipe.station && stations[recipe.station] !== true) return false;
   return recipe.inputs.every((i) => countItem(inv, i.id) >= i.count);
 }
 
 /** Crafts once. Leaves the inventory untouched when inputs or space are missing. */
-export function craft(inv: Slot[], recipe: Recipe): boolean {
-  if (!canCraft(inv, recipe)) return false;
+export function craft(inv: Slot[], recipe: Recipe, stations: Stations = {}): boolean {
+  if (!canCraft(inv, recipe, stations)) return false;
   const copy = inv.map((s) => (s ? { ...s } : null));
   for (const i of recipe.inputs) removeItem(copy, i.id, i.count);
   if (addItem(copy, recipe.output.id, recipe.output.count) > 0) return false;

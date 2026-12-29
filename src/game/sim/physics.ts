@@ -55,12 +55,17 @@ export function newBody(x: number, y: number, z: number): Body {
 }
 
 export function collides(world: World, x: number, y: number, z: number): boolean {
-  const x0 = Math.floor(x - PLAYER_HALF);
-  const x1 = Math.floor(x + PLAYER_HALF);
+  return boxCollides(world, x, y, z, PLAYER_HALF, PLAYER_HEIGHT);
+}
+
+/** True when a box standing at (x, y, z) overlaps a solid block. */
+export function boxCollides(world: World, x: number, y: number, z: number, half: number, height: number): boolean {
+  const x0 = Math.floor(x - half);
+  const x1 = Math.floor(x + half);
   const y0 = Math.floor(y);
-  const y1 = Math.floor(y + PLAYER_HEIGHT);
-  const z0 = Math.floor(z - PLAYER_HALF);
-  const z1 = Math.floor(z + PLAYER_HALF);
+  const y1 = Math.floor(y + height);
+  const z0 = Math.floor(z - half);
+  const z1 = Math.floor(z + half);
   for (let by = y0; by <= y1; by++)
     for (let bz = z0; bz <= z1; bz++)
       for (let bx = x0; bx <= x1; bx++) if (SOLID[world.getBlock(bx, by, bz)]) return true;
@@ -169,6 +174,43 @@ export function stepBody(world: World, b: Body, inp: MoveInput, dt: number): num
     b.fallPeak = b.y;
   }
   return landed;
+}
+
+/** Distance along a ray to a box, or Infinity when it misses. */
+export function rayBox(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  x0: number,
+  y0: number,
+  z0: number,
+  x1: number,
+  y1: number,
+  z1: number,
+): number {
+  let tmin = 0;
+  let tmax = Infinity;
+  const o = [ox, oy, oz];
+  const d = [dx, dy, dz];
+  const lo = [x0, y0, z0];
+  const hi = [x1, y1, z1];
+  for (let i = 0; i < 3; i++) {
+    const di = d[i]!;
+    if (Math.abs(di) < 1e-9) {
+      if (o[i]! < lo[i]! || o[i]! > hi[i]!) return Infinity;
+      continue;
+    }
+    let a = (lo[i]! - o[i]!) / di;
+    let b = (hi[i]! - o[i]!) / di;
+    if (a > b) [a, b] = [b, a];
+    if (a > tmin) tmin = a;
+    if (b < tmax) tmax = b;
+    if (tmin > tmax) return Infinity;
+  }
+  return tmin;
 }
 
 export interface RayHit {
