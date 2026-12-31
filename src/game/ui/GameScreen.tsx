@@ -43,6 +43,7 @@ export default function GameScreen({ world, userId, name, store, online, onExit 
       creative: world.creative,
       userId,
       name,
+      skin: 0,
       store,
       online,
       settings: loadSettings(),
