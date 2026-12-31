@@ -27,28 +27,48 @@ export interface NetPlayer extends NetMeta {
   id: string;
 }
 
+export type NetStatus = "connecting" | "online" | "offline";
+
 export interface NetHandlers {
   onState(s: NetState): void;
   onBlock(b: NetBlock): void;
   onRoster(players: NetPlayer[]): void;
+  onStatus(s: NetStatus): void;
 }
 
 export const MAX_PLAYERS = 8;
+const RETRY_MS = 3000;
 
 export class Net {
-  private channel: RealtimeChannel | null;
+  private channel: RealtimeChannel | null = null;
   private ready = false;
+  private closed = false;
+  private retry: ReturnType<typeof setTimeout> | null = null;
   players = 1;
 
   constructor(
-    worldId: string,
+    private readonly worldId: string,
     private readonly id: string,
     private meta: NetMeta,
-    handlers: NetHandlers,
+    private readonly handlers: NetHandlers,
   ) {
-    const channel = supabase.channel(`world:${worldId}`, {
+    void this.connect();
+  }
+
+  private async connect(): Promise<void> {
+    const topic = `world:${this.worldId}`;
+    this.handlers.onStatus("connecting");
+    // A session of this world that is still closing would share the topic, and two
+    // subscriptions on one topic break both: wait until it is gone.
+    const stale = supabase.getChannels().filter((c) => c.topic === `realtime:${topic}`);
+    await Promise.all(stale.map((c) => supabase.removeChannel(c)));
+    if (this.closed) return;
+
+    const { id, handlers } = this;
+    const channel = supabase.channel(topic, {
       config: { broadcast: { self: false }, presence: { key: id } },
     });
+    this.channel = channel;
     channel
       .on("broadcast", { event: "s" }, ({ payload }) => {
         const s = payload as NetState;
@@ -56,6 +76,7 @@ export class Net {
       })
       .on("broadcast", { event: "b" }, ({ payload }) => handlers.onBlock(payload as NetBlock))
       .on("presence", { event: "sync" }, () => {
+        if (this.channel !== channel) return;
         const roster = Object.entries(channel.presenceState<Partial<NetMeta>>()).map(([pid, metas]) => {
           const m = metas[metas.length - 1];
           return {
@@ -65,15 +86,33 @@ export class Net {
             armor: Array.isArray(m?.armor) ? m.armor.slice(0, 4).map(Number) : [],
           };
         });
-        this.players = roster.length;
+        this.players = Math.max(1, roster.length);
         handlers.onRoster(roster);
       })
       .subscribe((status) => {
+        if (this.channel !== channel || this.closed) return;
         console.log("[net] channel:", status);
-        this.ready = status === "SUBSCRIBED";
-        if (this.ready) void channel.track(this.meta);
+        if (status === "SUBSCRIBED") {
+          this.ready = true;
+          handlers.onStatus("online");
+          void channel.track(this.meta);
+        } else {
+          this.ready = false;
+          handlers.onStatus("offline");
+          this.reconnect();
+        }
       });
-    this.channel = channel;
+  }
+
+  private reconnect(): void {
+    if (this.retry || this.closed) return;
+    const old = this.channel;
+    this.channel = null;
+    if (old) void supabase.removeChannel(old);
+    this.retry = setTimeout(() => {
+      this.retry = null;
+      if (!this.closed) void this.connect();
+    }, RETRY_MS);
   }
 
   /** Seconds between position messages, sized so a full room stays cheap. */
@@ -82,7 +121,7 @@ export class Net {
   }
 
   sendState(x: number, y: number, z: number, ry: number): void {
-    if (!this.ready || this.players < 2) return;
+    if (!this.ready) return;
     void this.channel?.send({
       type: "broadcast",
       event: "s",
@@ -91,7 +130,7 @@ export class Net {
   }
 
   sendBlock(x: number, y: number, z: number, b: number): void {
-    if (!this.ready || this.players < 2) return;
+    if (!this.ready) return;
     void this.channel?.send({ type: "broadcast", event: "b", payload: { x, y, z, b } });
   }
 
@@ -102,6 +141,9 @@ export class Net {
   }
 
   close(): void {
+    this.closed = true;
+    if (this.retry) clearTimeout(this.retry);
+    this.retry = null;
     const c = this.channel;
     this.channel = null;
     this.ready = false;

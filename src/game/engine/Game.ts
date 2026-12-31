@@ -8,7 +8,6 @@ import {
   DoubleSide,
   EdgesGeometry,
   Fog,
-  Group,
   LineBasicMaterial,
   LineSegments,
   Mesh,
@@ -18,19 +17,19 @@ import {
   PlaneGeometry,
   Scene,
   Sphere,
-  Sprite,
-  SpriteMaterial,
   SRGBColorSpace,
   Vector3,
   WebGLRenderer,
   type Material,
 } from "three";
-import { B } from "../sim/blocks";
+import { B, SOLID } from "../sim/blocks";
 import {
   addItem,
+  armorPoints,
   craft,
   createInventory,
   HOTBAR_SIZE,
+  INV_SIZE,
   inventoryFromJson,
   moveSlot,
   takeFromSlot,
@@ -59,12 +58,15 @@ import {
   MAX_HEALTH,
   MAX_HUNGER,
   newVitals,
+  reduceDamage,
   SPRINT_MIN_HUNGER,
   stepVitals,
   type Vitals,
 } from "../sim/survival";
 import { CH, CS, chunkKey, World, type Chunk } from "../sim/world";
-import { Net, type NetState } from "./net";
+import { animateAvatar, buildAvatar, disposeAvatar as disposeRig, tintAvatar, type AvatarRig } from "./avatar";
+import { Net, type NetPlayer, type NetState, type NetStatus } from "./net";
+import { setSfxOn, sfx } from "./sfx";
 import type { Settings } from "./settings";
 import type { ChunkEdits, GameStore, PlayerSave } from "./store";
 import { getAtlas } from "./textures";
@@ -92,6 +94,11 @@ export interface HudState {
   players: { id: string; name: string }[];
   saveError: boolean;
   fallback: boolean;
+  net: "off" | NetStatus;
+  /** 0 first person, 1 from behind, 2 from the front. */
+  view: number;
+  touch: boolean;
+  showFps: boolean;
 }
 
 export interface GameOptions {
@@ -101,6 +108,7 @@ export interface GameOptions {
   creative: boolean;
   userId: string;
   name: string;
+  skin: number;
   store: GameStore;
   online: boolean;
   settings: Settings;
@@ -111,6 +119,12 @@ const DAY_SECONDS = 900;
 const SKY_DAY = new Color(0.5, 0.74, 1);
 const SKY_NIGHT = new Color(0.015, 0.025, 0.07);
 const SKY_WATER = new Color(0.06, 0.2, 0.5);
+const SKY_DUSK = new Color(0.95, 0.5, 0.25);
+const NO_ARMOR = "0,0,0,0";
+
+function avatarKey(p: NetPlayer): string {
+  return `${p.name}|${p.skin}|${p.armor.join(",")}`;
+}
 
 interface ChunkMeshes {
   opaque: Mesh | null;
@@ -118,7 +132,10 @@ interface ChunkMeshes {
 }
 
 interface Avatar {
-  group: Group;
+  rig: AvatarRig;
+  key: string;
+  /** When the last position arrived. */
+  at: number;
   tx: number;
   ty: number;
   tz: number;
@@ -181,6 +198,18 @@ export class Game {
   private readonly avatars = new Map<string, Avatar>();
   private netAcc = 0;
   private netLast = { x: 0, y: 0, z: 0, ry: 0, at: -10 };
+  private roster = new Set<string>();
+  private self: AvatarRig;
+  private armorKey = NO_ARMOR;
+  private view = 0;
+  private bright = 1;
+  private stepDist = 0;
+  private lastHealth = MAX_HEALTH;
+  readonly touch: boolean;
+  private tForward = 0;
+  private tStrafe = 0;
+  private tJump = false;
+  private lastTouchJump = 0;
 
   private keys = new Set<string>();
   private lmb = false;
@@ -283,6 +312,11 @@ export class Game {
     );
     this.sun.renderOrder = -1;
     this.scene.add(this.sun);
+    this.self = buildAvatar(o.skin, []);
+    this.self.group.visible = false;
+    this.scene.add(this.self.group);
+    this.touch = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+    if (this.touch) this.fallback = true;
 
     this.hud = {
       ready: false,
@@ -306,7 +340,11 @@ export class Game {
       z: 0,
       players: [],
       saveError: false,
-      fallback: false,
+      fallback: this.fallback,
+      net: o.online ? "connecting" : "off",
+      view: 0,
+      touch: this.touch,
+      showFps: o.settings.showFps,
     };
 
     this.applySettings(o.settings);
@@ -354,7 +392,26 @@ export class Game {
     for (const fn of this.listeners) fn();
   }
 
+  private wornArmor(): number[] {
+    return [0, 1, 2, 3].map((i) => this.inv[INV_SIZE + i]?.id ?? 0);
+  }
+
+  /** Worn armor changed: redraw the own model and tell the other players. */
+  private syncArmor(): void {
+    const armor = this.wornArmor();
+    const key = armor.join(",");
+    if (key === this.armorKey) return;
+    this.armorKey = key;
+    const visible = this.self.group.visible;
+    disposeRig(this.self);
+    this.self = buildAvatar(this.o.skin, armor.map((a) => a || undefined));
+    this.self.group.visible = visible;
+    this.scene.add(this.self.group);
+    this.net?.setMeta({ name: this.o.name, skin: this.o.skin, armor });
+  }
+
   private pushInv(): void {
+    this.syncArmor();
     this.patch({ inv: this.inv.map((s) => (s ? { ...s } : null)), selected: this.selected });
   }
 
@@ -385,7 +442,9 @@ export class Game {
     for (const [k, m] of edits) this.world.edits.set(k, m);
     if (save) this.loadSave(save);
     if (this.o.online) {
-      this.net = new Net(this.o.worldId, this.o.userId, { name: this.o.name, skin: 0, armor: [] }, {
+      const meta = { name: this.o.name, skin: this.o.skin, armor: this.wornArmor() };
+      this.net = new Net(this.o.worldId, this.o.userId, meta, {
+        onStatus: (st) => this.patch({ net: st }),
         onState: (s) => this.onRemoteState(s),
         onBlock: (b) => {
           if (Number.isInteger(b.x) && Number.isInteger(b.y) && Number.isInteger(b.z))
@@ -468,6 +527,9 @@ export class Game {
 
   async shutdown(): Promise<void> {
     if (this.disposed) return;
+    // Leave the room first: the next session of this world must not find it still open.
+    this.net?.close();
+    this.net = null;
     await this.saveNow();
     this.dispose();
   }
@@ -496,8 +558,9 @@ export class Game {
       m.water?.geometry.dispose();
     }
     this.meshes.clear();
-    for (const a of this.avatars.values()) this.disposeAvatar(a);
+    for (const a of this.avatars.values()) disposeRig(a.rig);
     this.avatars.clear();
+    disposeRig(this.self);
     this.highlight.geometry.dispose();
     (this.highlight.material as Material).dispose();
     this.crack.geometry.dispose();
@@ -522,6 +585,8 @@ export class Game {
     this.camera.updateProjectionMatrix();
     this.fog.near = far * 0.55;
     this.fog.far = far * 0.98;
+    setSfxOn(s.sound);
+    this.patch({ showFps: s.showFps });
     this.resize();
   }
 
@@ -547,6 +612,11 @@ export class Game {
       e.preventDefault();
       this.debug = !this.debug;
       this.syncFlags();
+      return;
+    }
+    if (c === "F5") {
+      e.preventDefault();
+      if (!e.repeat) this.cycleView();
       return;
     }
     if ((c === "KeyE" || c === "KeyI") && !e.repeat && !this.dead) {
@@ -586,6 +656,8 @@ export class Game {
     this.keys.clear();
     this.lmb = false;
     this.rmb = false;
+    this.tForward = this.tStrafe = 0;
+    this.tJump = false;
   };
 
   private onVisibility = (): void => {
@@ -689,6 +761,47 @@ export class Game {
     this.syncFlags();
   }
 
+  /** F5: first person, from behind, from the front. */
+  cycleView(): void {
+    this.view = (this.view + 1) % 3;
+    this.patch({ view: this.view });
+  }
+
+  // ---------- touch controls ----------
+  pause(): void {
+    this.fallbackActive = false;
+    this.onBlur();
+    this.syncFlags();
+  }
+
+  touchMove(forward: number, strafe: number): void {
+    this.tForward = forward;
+    this.tStrafe = strafe;
+  }
+
+  touchLook(dx: number, dy: number): void {
+    if (!this.active) return;
+    const k = 0.005 * this.settings.sensitivity;
+    this.yaw -= dx * k;
+    this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch - dy * k));
+  }
+
+  touchJump(down: boolean): void {
+    this.tJump = down && this.active;
+    if (!down || !this.creative || !this.active) return;
+    const now = performance.now();
+    if (now - this.lastTouchJump < 320) this.toggleFly();
+    this.lastTouchJump = now;
+  }
+
+  touchBreak(down: boolean): void {
+    this.lmb = down && this.active;
+  }
+
+  touchUse(): void {
+    if (this.active) this.useItem();
+  }
+
   // ---------- inventory API for the UI ----------
   selectSlot(i: number): void {
     this.selected = i;
@@ -763,6 +876,7 @@ export class Game {
       this.pushInv();
     }
     this.applyEdit(hit.x, hit.y, hit.z, B.AIR, true);
+    sfx("break");
   }
 
   private useItem(): void {
@@ -774,6 +888,7 @@ export class Game {
       if (!this.creative && eat(this.vitals, slot.id)) {
         takeFromSlot(this.inv, this.selected, 1);
         this.pushInv();
+        sfx("eat");
       }
       return;
     }
@@ -793,6 +908,7 @@ export class Game {
       pz < b.z + PLAYER_HALF;
     if (overlaps) return;
     this.applyEdit(px, py, pz, def.block, true);
+    sfx("place");
     if (!this.creative) {
       takeFromSlot(this.inv, this.selected, 1);
       this.pushInv();
@@ -905,102 +1021,78 @@ export class Game {
   }
 
   // ---------- multiplayer ----------
-  private makeAvatar(id: string, name: string): Avatar {
-    let h = 0;
-    for (let i = 0; i < id.length; i++) h = (Math.imul(h, 31) + id.charCodeAt(i)) >>> 0;
-    const shirt = new Color().setHSL((h % 360) / 360, 0.6, 0.5);
-    const pants = new Color().setHSL(((h >> 8) % 360) / 360, 0.4, 0.3);
-    const skin = new MeshBasicMaterial({ color: 0xe0b08a });
-    const shirtM = new MeshBasicMaterial({ color: shirt });
-    const pantsM = new MeshBasicMaterial({ color: pants });
-    const g = new Group();
-    const part = (w: number, hh: number, d: number, x: number, y: number, m: Material) => {
-      const mesh = new Mesh(new BoxGeometry(w, hh, d), m);
-      mesh.position.set(x, y, 0);
-      g.add(mesh);
-    };
-    part(0.45, 0.45, 0.45, 0, 1.58, skin);
-    part(0.5, 0.65, 0.26, 0, 1.03, shirtM);
-    part(0.2, 0.65, 0.22, -0.36, 1.03, shirtM);
-    part(0.2, 0.65, 0.22, 0.36, 1.03, shirtM);
-    part(0.23, 0.7, 0.24, -0.13, 0.35, pantsM);
-    part(0.23, 0.7, 0.24, 0.13, 0.35, pantsM);
-
-    const c = document.createElement("canvas");
-    c.width = 256;
-    c.height = 48;
-    const ctx = c.getContext("2d")!;
-    ctx.fillStyle = "rgba(0,0,0,0.55)";
-    ctx.fillRect(0, 0, 256, 48);
-    ctx.fillStyle = "#fff";
-    ctx.font = "bold 28px sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(name.slice(0, 16), 128, 25);
-    const tex = new CanvasTexture(c);
-    const label = new Sprite(new SpriteMaterial({ map: tex, depthTest: false, fog: false }));
-    label.scale.set(1.4, 0.26, 1);
-    label.position.set(0, 2.15, 0);
-    g.add(label);
-    g.visible = false;
-    this.scene.add(g);
-    return { group: g, tx: 0, ty: 0, tz: 0, try: 0, seen: false };
+  private makeAvatar(p: NetPlayer, known: boolean): Avatar {
+    const rig = buildAvatar(p.skin, p.armor.map((x) => x || undefined), p.name);
+    rig.group.visible = false;
+    this.scene.add(rig.group);
+    return { rig, key: known ? avatarKey(p) : "", at: this.elapsed, tx: 0, ty: 0, tz: 0, try: 0, seen: false };
   }
 
-  private disposeAvatar(a: Avatar): void {
-    this.scene.remove(a.group);
-    a.group.traverse((o) => {
-      if (o instanceof Mesh) {
-        o.geometry.dispose();
-        (o.material as Material).dispose();
-      } else if (o instanceof Sprite) {
-        o.material.map?.dispose();
-        o.material.dispose();
-      }
-    });
-  }
-
-  private onRoster(players: { id: string; name: string }[]): void {
-    const ids = new Set(players.map((p) => p.id));
-    for (const [id, a] of this.avatars) {
-      if (!ids.has(id)) {
-        this.disposeAvatar(a);
-        this.avatars.delete(id);
-      }
-    }
+  private onRoster(players: NetPlayer[]): void {
+    this.roster = new Set(players.map((p) => p.id));
     for (const p of players) {
-      if (p.id !== this.o.userId && !this.avatars.has(p.id))
-        this.avatars.set(p.id, this.makeAvatar(p.id, p.name));
+      if (p.id === this.o.userId) continue;
+      const old = this.avatars.get(p.id);
+      if (old && old.key === avatarKey(p)) continue;
+      const next = this.makeAvatar(p, true);
+      if (old) {
+        // Same player with a new look: keep where they stand.
+        next.rig.group.position.copy(old.rig.group.position);
+        next.rig.group.rotation.y = old.rig.group.rotation.y;
+        next.rig.group.visible = old.rig.group.visible;
+        Object.assign(next, { tx: old.tx, ty: old.ty, tz: old.tz, try: old.try, seen: old.seen, at: old.at });
+        disposeRig(old.rig);
+      }
+      this.avatars.set(p.id, next);
     }
+    // Someone may have just arrived: send our position again right away.
     this.netLast.at = -10;
     this.patch({ players });
   }
 
   private onRemoteState(s: NetState): void {
-    const a = this.avatars.get(s.id);
-    if (!a || !Number.isFinite(s.x + s.y + s.z + s.ry)) return;
+    if (typeof s.id !== "string" || !Number.isFinite(s.x + s.y + s.z + s.ry)) return;
+    let a = this.avatars.get(s.id);
+    if (!a) {
+      // Positions can arrive before the room's player list does.
+      if (this.avatars.size >= 8) return;
+      a = this.makeAvatar({ id: s.id, name: "Jogador", skin: 0, armor: [] }, false);
+      this.avatars.set(s.id, a);
+      this.netLast.at = -10;
+    }
     a.tx = s.x;
     a.ty = s.y;
     a.tz = s.z;
     a.try = s.ry;
+    a.at = this.elapsed;
     if (!a.seen) {
       a.seen = true;
-      a.group.position.set(s.x, s.y, s.z);
-      a.group.rotation.y = s.ry;
-      a.group.visible = true;
+      a.rig.group.position.set(s.x, s.y, s.z);
+      a.rig.group.rotation.y = s.ry;
+      a.rig.group.visible = true;
     }
   }
 
   private updateNet(dt: number): void {
     const t = 1 - Math.exp(-12 * dt);
-    for (const a of this.avatars.values()) {
+    for (const [id, a] of this.avatars) {
+      if (!this.roster.has(id) && this.elapsed - a.at > 6) {
+        disposeRig(a.rig);
+        this.avatars.delete(id);
+        continue;
+      }
       if (!a.seen) continue;
-      const p = a.group.position;
+      const g = a.rig.group;
+      const p = g.position;
+      const ox = p.x;
+      const oz = p.z;
       const far = Math.abs(p.x - a.tx) + Math.abs(p.y - a.ty) + Math.abs(p.z - a.tz) > 8;
       if (far) p.set(a.tx, a.ty, a.tz);
       else p.set(p.x + (a.tx - p.x) * t, p.y + (a.ty - p.y) * t, p.z + (a.tz - p.z) * t);
-      const dy = a.try - a.group.rotation.y;
-      a.group.rotation.y += Math.atan2(Math.sin(dy), Math.cos(dy)) * t;
+      const dy = a.try - g.rotation.y;
+      g.rotation.y += Math.atan2(Math.sin(dy), Math.cos(dy)) * t;
+      animateAvatar(a.rig, far ? 0 : Math.hypot(p.x - ox, p.z - oz), dt);
+      tintAvatar(a.rig, this.bright);
     }
     const net = this.net;
     if (!net) return;
@@ -1014,7 +1106,10 @@ export class Game {
     const z = Math.round(b.z * 100) / 100;
     const ry = Math.round(this.yaw * 100) / 100;
     const l = this.netLast;
-    const moved = Math.abs(x - l.x) + Math.abs(y - l.y) + Math.abs(z - l.z) + Math.abs(ry - l.ry) > 0.01;
+    // Alone in the room: one message a second is enough for whoever arrives.
+    const alone = net.players < 2 && this.avatars.size === 0;
+    const moved =
+      !alone && Math.abs(x - l.x) + Math.abs(y - l.y) + Math.abs(z - l.z) + Math.abs(ry - l.ry) > 0.01;
     if (!moved && this.elapsed - l.at < 1) return;
     this.netLast = { x, y, z, ry, at: this.elapsed };
     net.sendState(x, y, z, ry);
@@ -1059,14 +1154,16 @@ export class Game {
         Math.min(1.55, this.pitch + ((k.has("ArrowUp") ? 1 : 0) - (k.has("ArrowDown") ? 1 : 0)) * 1.5 * dt),
       );
       const shift = k.has("ShiftLeft") || k.has("ShiftRight");
-      const forward = (k.has("KeyW") ? 1 : 0) - (k.has("KeyS") ? 1 : 0);
-      const strafe = (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0);
+      const forward = (k.has("KeyW") ? 1 : 0) - (k.has("KeyS") ? 1 : 0) + this.tForward;
+      const strafe = (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0) + this.tStrafe;
       sprinting =
         !b.flying &&
         shift &&
-        forward > 0 &&
+        forward > 0.9 &&
         (this.creative || this.vitals.hunger > SPRINT_MIN_HUNGER);
       if (this.world.isLoaded(Math.floor(b.x), Math.floor(b.z))) {
+        const px = b.x;
+        const pz = b.z;
         const fall = stepBody(
           this.world,
           b,
@@ -1074,13 +1171,23 @@ export class Game {
             forward,
             strafe,
             yaw: this.yaw,
-            jump: k.has("Space"),
+            jump: k.has("Space") || this.tJump,
             down: shift,
             sprint: sprinting,
           },
           dt,
         );
-        if (!this.creative && fall > 0) damage(this.vitals, fallDamage(fall));
+        if (!this.creative && fall > 0)
+          damage(this.vitals, reduceDamage(fallDamage(fall), armorPoints(this.inv)));
+        const walked = Math.hypot(b.x - px, b.z - pz);
+        animateAvatar(this.self, this.view === 0 ? 0 : walked, dt);
+        if (b.onGround && !b.flying) {
+          this.stepDist += walked;
+          if (this.stepDist > 2.2) {
+            this.stepDist = 0;
+            sfx("step");
+          }
+        }
       }
       if (b.flying && b.onGround) this.toggleFly();
       if (!this.creative) {
@@ -1121,10 +1228,11 @@ export class Game {
         breaking: Math.round(this.breakProgress * 20) / 20,
         underwater: b.headInWater,
         flying: b.flying,
-        ...(this.debug
-          ? { fps: this.fps, x: Math.floor(b.x), y: Math.floor(b.y), z: Math.floor(b.z) }
-          : {}),
+        fps: this.fps,
+        ...(this.debug ? { x: Math.floor(b.x), y: Math.floor(b.y), z: Math.floor(b.z) } : {}),
       });
+      if (this.vitals.health < this.lastHealth - 0.01) sfx("hurt");
+      this.lastHealth = this.vitals.health;
     }
   }
 
@@ -1193,8 +1301,33 @@ export class Game {
 
   private placeCamera(): void {
     const b = this.body;
-    this.camera.position.set(b.x, b.y + EYE_HEIGHT, b.z);
-    this.camera.rotation.set(this.pitch, this.yaw, 0);
+    const eye = b.y + EYE_HEIGHT;
+    const me = this.self.group;
+    me.visible = this.view !== 0 && this.hud.ready;
+    if (!me.visible) {
+      this.camera.position.set(b.x, eye, b.z);
+      this.camera.rotation.set(this.pitch, this.yaw, 0);
+      return;
+    }
+    me.position.set(b.x, b.y, b.z);
+    me.rotation.y = this.yaw;
+    // Step the camera away from the head, stopping before the first solid block.
+    const side = this.view === 1 ? 1 : -1;
+    const cp = Math.cos(this.pitch);
+    const dx = Math.sin(this.yaw) * cp * side;
+    const dy = -Math.sin(this.pitch) * side;
+    const dz = Math.cos(this.yaw) * cp * side;
+    let d = 0;
+    while (d < 4) {
+      const n = d + 0.25;
+      if (SOLID[this.world.getBlock(Math.floor(b.x + dx * n), Math.floor(eye + dy * n), Math.floor(b.z + dz * n))])
+        break;
+      d = n;
+    }
+    d = Math.max(0.3, d - 0.2);
+    this.camera.position.set(b.x + dx * d, eye + dy * d, b.z + dz * d);
+    if (this.view === 1) this.camera.rotation.set(this.pitch, this.yaw, 0);
+    else this.camera.rotation.set(-this.pitch, this.yaw + Math.PI, 0);
   }
 
   private updateSky(): void {
@@ -1214,9 +1347,13 @@ export class Game {
       this.fog.far = 22;
     } else {
       this.sky.copy(SKY_NIGHT).lerp(SKY_DAY, day);
+      // Orange light while the sun is near the horizon.
+      this.sky.lerp(SKY_DUSK, Math.max(0, 1 - Math.abs(elev) / 0.28) * 0.55);
       this.fog.near = far * 0.55;
       this.fog.far = far * 0.98;
     }
+    this.bright = bright;
+    tintAvatar(this.self, bright);
     this.matOpaque.color.setScalar(bright);
     this.matWater.color.setScalar(bright);
     const dist = far * 1.2;

@@ -5,6 +5,8 @@ export interface Settings {
   fpsCap: number;
   fov: number;
   sensitivity: number;
+  showFps: boolean;
+  sound: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -13,7 +15,12 @@ export const DEFAULT_SETTINGS: Settings = {
   fpsCap: 60,
   fov: 72,
   sensitivity: 1,
+  showFps: true,
+  sound: true,
 };
+
+/** For old PCs: short view, half resolution, 30 frames a second. */
+export const ULTRALIGHT: Partial<Settings> = { renderDistance: 3, resolution: 0.5, fpsCap: 30 };
 
 const KEY = "worldcraft.settings.v1";
 
