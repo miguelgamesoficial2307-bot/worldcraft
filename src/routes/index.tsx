@@ -57,6 +57,7 @@ function Demo({ creative }: { creative: boolean }) {
         world={{ id: "demo", name: "Demo", seed: 1234, creative, code: null }}
         userId="demo"
         name="Demo"
+        skin={0}
         store={store}
         online={false}
         onExit={() => window.location.assign("/")}
@@ -76,7 +77,7 @@ function App() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("profiles")
-        .select("username")
+        .select("username, skin")
         .eq("id", userId ?? "")
         .maybeSingle();
       if (error) throw error;
@@ -93,6 +94,7 @@ function App() {
   if (!session || !userId) return <AuthScreen />;
   if (profile.isLoading) return <Loading />;
   const username = profile.data?.username ?? "Jogador";
+  const skin = profile.data?.skin ?? 0;
 
   if (world && store) {
     return (
@@ -107,6 +109,7 @@ function App() {
           }}
           userId={userId}
           name={username}
+          skin={skin}
           store={store}
           online
           onExit={() => setWorld(null)}
@@ -114,5 +117,5 @@ function App() {
       </Suspense>
     );
   }
-  return <WorldMenu userId={userId} username={username} onPlay={setWorld} />;
+  return <WorldMenu userId={userId} username={username} skin={skin} onPlay={setWorld} />;
 }

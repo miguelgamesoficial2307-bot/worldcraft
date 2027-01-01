@@ -1,10 +1,12 @@
 # Roadmap
 - [x] Contas (e-mail + Google), mundos salvos e multijogador
 - [x] Motor do jogo, telas e HUD
-- [ ] Gráficos melhores (sombreamento nos cantos, nuvens, pôr do sol, mão, animação)
-- [ ] Contador de FPS no canto
-- [ ] Armaduras
-- [ ] Skins
-- [ ] F5 muda a visão; conferir voo com dois toques no Espaço
-- [ ] Verificar no navegador com uma conta de teste
-- [ ] Gerar o .exe para Windows
+- [x] .exe para Windows (Electron, em Files: WorldCraft-win32-x64.zip) — gerar de novo depois de cada atualização
+- [x] Contador de FPS fixo, skins, espaços de armadura, F5, controles de toque, créditos, modo ultraleve
+- [ ] Conferir o online com duas contas ao mesmo tempo
+- [ ] Sons extras, comidas novas, animais e monstros
+- [ ] Bancada, fornalha, tochas e conjuntos completos de ferramentas na interface
+- [ ] Nuvens, pôr do sol, texturas melhores, opção de blocos simples de perto
+- [ ] Conta offline e lista de salas públicas
+- [ ] Dimensões com portais e chefões
+- [ ] Mapa do site e verificação do Google Search Console

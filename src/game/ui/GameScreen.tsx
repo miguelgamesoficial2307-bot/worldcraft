@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Copy, Drumstick, Heart, Trash2, Users } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as RPointerEvent } from "react";
+import { ArrowUp, Backpack, Copy, Drumstick, Eye, Hammer, Heart, Pause, Shield, Square, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Game, type HudState } from "../engine/Game";
-import { loadSettings, saveSettings, type Settings } from "../engine/settings";
+import { loadSettings, saveSettings, ULTRALIGHT, type Settings } from "../engine/settings";
 import type { GameStore } from "../engine/store";
 import { itemIcon } from "../engine/textures";
-import { canCraft, HOTBAR_SIZE, INV_SIZE, type Slot } from "../sim/inventory";
+import { armorPoints, ARMOR_SLOTS, canCraft, HOTBAR_SIZE, INV_SIZE, type Slot } from "../sim/inventory";
 import { ITEMS, itemDef, RECIPES } from "../sim/items";
 import { MAX_AIR } from "../sim/survival";
 
@@ -23,12 +23,13 @@ interface Props {
   world: GameWorld;
   userId: string;
   name: string;
+  skin: number;
   store: GameStore;
   online: boolean;
   onExit: () => void;
 }
 
-export default function GameScreen({ world, userId, name, store, online, onExit }: Props) {
+export default function GameScreen({ world, userId, name, skin, store, online, onExit }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [game, setGame] = useState<Game | null>(null);
   const [error, setError] = useState(false);
@@ -43,7 +44,7 @@ export default function GameScreen({ world, userId, name, store, online, onExit 
       creative: world.creative,
       userId,
       name,
-      skin: 0,
+      skin,
       store,
       online,
       settings: loadSettings(),
@@ -57,7 +58,7 @@ export default function GameScreen({ world, userId, name, store, online, onExit 
       setGame(null);
       void g.shutdown();
     };
-  }, [world.id, world.seed, world.creative, userId, name, store, online]);
+  }, [world.id, world.seed, world.creative, userId, name, skin, store, online]);
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-background select-none">
@@ -108,10 +109,16 @@ function Hud({ game, world, onExit }: { game: Game; world: GameWorld; onExit: ()
         )}
       </div>
 
-      {hud.debug && (
+      {hud.debug ? (
         <div className="absolute top-2 left-2 rounded-sm bg-hud px-2 py-1 font-mono text-xs">
           {hud.fps} FPS · X {hud.x} Y {hud.y} Z {hud.z}
         </div>
+      ) : (
+        hud.showFps && (
+          <div className="absolute top-1 left-1 rounded-sm bg-hud px-1.5 py-0.5 font-mono text-[10px] leading-tight" data-testid="fps">
+            {hud.fps} FPS
+          </div>
+        )
       )}
 
       <div className="absolute top-2 right-2 flex flex-col items-end gap-1">
@@ -119,6 +126,12 @@ function Hud({ game, world, onExit }: { game: Game; world: GameWorld; onExit: ()
           <div className="flex items-center gap-1.5 rounded-sm bg-hud px-2 py-1 text-xs">
             <Users className="size-3.5" />
             {hud.players.length} jogadores
+          </div>
+        )}
+        {hud.net === "connecting" && <div className="rounded-sm bg-hud px-2 py-1 text-xs">Conectando ao online…</div>}
+        {hud.net === "offline" && (
+          <div className="rounded-sm bg-destructive px-2 py-1 text-xs text-destructive-foreground">
+            Online caiu: reconectando…
           </div>
         )}
         {hud.saveError && (
@@ -140,9 +153,15 @@ function Hud({ game, world, onExit }: { game: Game; world: GameWorld; onExit: ()
             </div>
           </div>
         )}
-        <div className="flex gap-1 rounded-md bg-hud p-1">
+        <div className="pointer-events-auto relative z-10 flex gap-1 rounded-md bg-hud p-1">
           {hud.inv.slice(0, HOTBAR_SIZE).map((s, i) => (
-            <SlotView key={i} slot={s} selected={i === hud.selected} />
+            <SlotView
+              key={i}
+              slot={s}
+              selected={i === hud.selected}
+              {...(hud.touch ? { onClick: () => game.selectSlot(i) } : {})}
+              label={`Espaço ${i + 1} da barra`}
+            />
           ))}
         </div>
         <p className="h-4 text-xs font-medium text-foreground drop-shadow">
@@ -150,6 +169,7 @@ function Hud({ game, world, onExit }: { game: Game; world: GameWorld; onExit: ()
         </p>
       </div>
 
+      {hud.touch && !hud.paused && !hud.invOpen && !hud.dead && <TouchControls game={game} creative={hud.creative} />}
       {hud.invOpen && <InventoryPanel game={game} hud={hud} />}
       {hud.dead && (
         <div className="pointer-events-auto absolute inset-0 flex flex-col items-center justify-center gap-5 bg-destructive/40">
@@ -204,17 +224,22 @@ function SlotView({
   selected = false,
   onClick,
   label,
+  hint,
 }: {
   slot: Slot;
   selected?: boolean;
   onClick?: () => void;
   label?: string;
+  /** Shown faintly in an empty slot. */
+  hint?: string;
 }) {
   const def = slot ? itemDef(slot.id) : undefined;
   const cls = `relative flex size-11 items-center justify-center rounded-sm border-2 bg-hud-slot ${
     selected ? "border-accent" : "border-border"
   }`;
-  const content = slot && (
+  const content = !slot ? (
+    hint && <span className="text-[9px] leading-none text-muted-foreground">{hint}</span>
+  ) : (
     <>
       <img src={itemIcon(slot.id)} alt={def?.name ?? ""} className="pixelated size-8" draggable={false} />
       {slot.count > 1 && (
@@ -230,7 +255,7 @@ function SlotView({
       type="button"
       className={`${cls} hover:border-primary`}
       onClick={onClick}
-      title={def?.name}
+      title={def?.name ?? hint}
       aria-label={label ?? def?.name ?? "Espaço vazio"}
     >
       {content}
@@ -332,6 +357,25 @@ function InventoryPanel({ game, hud }: { game: Game; hud: HudState }) {
               </Button>
             )}
           </div>
+          <div className="mt-3 flex items-center gap-1">
+            {ARMOR_NAMES.map((n, a) => {
+              const i = INV_SIZE + a;
+              return (
+                <SlotView
+                  key={i}
+                  slot={hud.inv[i] ?? null}
+                  selected={held === i}
+                  onClick={() => click(i)}
+                  label={`Armadura: ${n}`}
+                  hint={n}
+                />
+              );
+            })}
+            <span className="ml-2 flex items-center gap-1 text-xs text-muted-foreground">
+              <Shield className="size-4" />
+              Defesa {armorPoints(hud.inv)}
+            </span>
+          </div>
           <div className="mt-3 grid grid-cols-9 gap-1">{grid(HOTBAR_SIZE, INV_SIZE)}</div>
           <div className="mt-3 grid grid-cols-9 gap-1">{grid(0, HOTBAR_SIZE)}</div>
           <p className="mt-3 text-xs text-muted-foreground">
@@ -346,6 +390,120 @@ function InventoryPanel({ game, hud }: { game: Game; hud: HudState }) {
   );
 }
 
+const ARMOR_NAMES = ["Capacete", "Peitoral", "Calças", "Botas"].slice(0, ARMOR_SLOTS);
+
+/** On-screen controls for phones and tablets. */
+function TouchControls({ game, creative }: { game: Game; creative: boolean }) {
+  const look = useRef<{ id: number; x: number; y: number } | null>(null);
+  const stick = useRef<number | null>(null);
+  const [knob, setKnob] = useState({ x: 0, y: 0 });
+
+  const moveStick = (e: RPointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const half = r.width / 2;
+    let x = (e.clientX - r.left - half) / half;
+    let y = (e.clientY - r.top - half) / half;
+    const len = Math.hypot(x, y);
+    if (len > 1) {
+      x /= len;
+      y /= len;
+    }
+    setKnob({ x, y });
+    game.touchMove(-y, x);
+  };
+  const endStick = () => {
+    stick.current = null;
+    setKnob({ x: 0, y: 0 });
+    game.touchMove(0, 0);
+  };
+  const hold = (fn: (down: boolean) => void) => ({
+    onPointerDown: (e: RPointerEvent<HTMLButtonElement>) => {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      fn(true);
+    },
+    onPointerUp: () => fn(false),
+    onPointerCancel: () => fn(false),
+  });
+  const btn =
+    "flex size-14 touch-none items-center justify-center rounded-full border-2 border-border bg-hud text-foreground active:bg-primary";
+  const small = "flex size-10 items-center justify-center rounded-md border-2 border-border bg-hud text-foreground";
+
+  return (
+    <div className="pointer-events-auto absolute inset-0 touch-none" data-testid="touch-controls">
+      <div
+        className="absolute inset-0"
+        aria-hidden
+        onPointerDown={(e) => {
+          if (look.current) return;
+          look.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const l = look.current;
+          if (!l || l.id !== e.pointerId) return;
+          game.touchLook(e.clientX - l.x, e.clientY - l.y);
+          l.x = e.clientX;
+          l.y = e.clientY;
+        }}
+        onPointerUp={(e) => {
+          if (look.current?.id === e.pointerId) look.current = null;
+        }}
+        onPointerCancel={() => {
+          look.current = null;
+        }}
+      />
+      <div className="absolute top-2 left-1/2 flex -translate-x-1/2 gap-2">
+        <button type="button" className={small} aria-label="Pausar" onClick={() => game.pause()}>
+          <Pause className="size-5" />
+        </button>
+        <button type="button" className={small} aria-label="Inventário" onClick={() => game.toggleInventory()}>
+          <Backpack className="size-5" />
+        </button>
+        <button type="button" className={small} aria-label="Mudar visão" onClick={() => game.cycleView()}>
+          <Eye className="size-5" />
+        </button>
+      </div>
+      <div
+        className="absolute bottom-24 left-4 size-28 rounded-full border-2 border-border bg-hud"
+        role="application"
+        aria-label="Andar"
+        onPointerDown={(e) => {
+          stick.current = e.pointerId;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          moveStick(e);
+        }}
+        onPointerMove={(e) => {
+          if (stick.current === e.pointerId) moveStick(e);
+        }}
+        onPointerUp={endStick}
+        onPointerCancel={endStick}
+      >
+        <div
+          className="pointer-events-none absolute top-1/2 left-1/2 size-12 rounded-full bg-primary"
+          style={{ transform: `translate(calc(-50% + ${knob.x * 32}px), calc(-50% + ${knob.y * 32}px))` }}
+        />
+      </div>
+      <div className="absolute right-4 bottom-24 grid grid-cols-2 gap-3">
+        <button type="button" className={btn} aria-label="Colocar ou comer" onClick={() => game.touchUse()}>
+          <Square className="size-6" />
+        </button>
+        <button type="button" className={btn} aria-label="Quebrar" {...hold((d) => game.touchBreak(d))}>
+          <Hammer className="size-6" />
+        </button>
+        <span />
+        <button
+          type="button"
+          className={btn}
+          aria-label={creative ? "Pular (dois toques para voar)" : "Pular"}
+          {...hold((d) => game.touchJump(d))}
+        >
+          <ArrowUp className="size-6" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 const CONTROLS: [string, string][] = [
   ["W A S D", "andar"],
   ["Espaço", "pular / nadar"],
@@ -354,6 +512,7 @@ const CONTROLS: [string, string][] = [
   ["Botão direito", "colocar / comer"],
   ["1–9 ou roda", "trocar item"],
   ["E", "inventário"],
+  ["F5", "mudar a visão"],
   ["F3", "FPS e posição"],
 ];
 
@@ -395,6 +554,19 @@ function PauseMenu({
         </button>
       ))}
     </div>
+  );
+
+  const toggle = (key: "showFps" | "sound", label: string) => (
+    <button
+      type="button"
+      aria-pressed={settings[key]}
+      onClick={() => update({ [key]: !settings[key] })}
+      className={`rounded-sm px-2 py-1.5 text-xs font-medium ${
+        settings[key] ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
+      }`}
+    >
+      {label}: {settings[key] ? "ligado" : "desligado"}
+    </button>
   );
 
   return (
@@ -440,7 +612,7 @@ function PauseMenu({
             {hud.creative && (
               <div className="contents">
                 <dt className="font-mono font-bold text-accent">F</dt>
-                <dd className="text-muted-foreground">voar (Espaço sobe, Shift desce)</dd>
+                <dd className="text-muted-foreground">voar, ou Espaço duas vezes (Espaço sobe, Shift desce)</dd>
               </div>
             )}
             {hud.fallback && (
@@ -450,9 +622,20 @@ function PauseMenu({
               </div>
             )}
           </dl>
+          <p className="text-xs text-muted-foreground">
+            Criado por <span className="font-bold text-foreground">migueldev</span> com{" "}
+            <span className="font-bold text-foreground">Lovable</span>
+          </p>
         </div>
         <div className="space-y-4 text-sm">
           <h3 className="font-display text-xl">Desempenho</h3>
+          <Button className="w-full" variant="secondary" size="sm" onClick={() => update(ULTRALIGHT)}>
+            Modo ultraleve (PC antigo)
+          </Button>
+          <div className="grid grid-cols-2 gap-2">
+            {toggle("showFps", "Mostrar FPS")}
+            {toggle("sound", "Sons")}
+          </div>
           <div className="space-y-2">
             <p id="rd-label">Distância de visão: {settings.renderDistance} pedaços</p>
             <Slider

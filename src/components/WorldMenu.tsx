@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { lazy, Suspense, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, LogOut, Pencil, Play, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -10,6 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Logo } from "@/components/Logo";
 import { MenuBackdrop } from "@/components/MenuBackdrop";
 import { usernameSchema } from "@/components/AuthScreen";
+
+const SkinPicker = lazy(() => import("@/game/ui/SkinPicker"));
 
 export type WorldRow = Tables<"worlds">;
 
@@ -25,10 +27,12 @@ function seedFromText(text: string): number {
 export function WorldMenu({
   userId,
   username,
+  skin,
   onPlay,
 }: {
   userId: string;
   username: string;
+  skin: number;
   onPlay: (world: WorldRow) => void;
 }) {
   const qc = useQueryClient();
@@ -112,6 +116,21 @@ export function WorldMenu({
       void qc.invalidateQueries({ queryKey: ["profile", userId] });
     },
     onError: (e) => toast.error(e.message),
+  });
+
+  const saveSkin = useMutation({
+    mutationFn: async (next: number) => {
+      const { error } = await supabase.from("profiles").update({ skin: next }).eq("id", userId);
+      if (error) throw error;
+      return next;
+    },
+    onMutate: (next) => {
+      qc.setQueryData(["profile", userId], (old: { username: string; skin: number } | null | undefined) =>
+        old ? { ...old, skin: next } : old,
+      );
+    },
+    onError: () => toast.error("Não foi possível salvar a skin."),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["profile", userId] }),
   });
 
   const submitCreate = (e: FormEvent) => {
@@ -301,8 +320,20 @@ export function WorldMenu({
                 Até 8 jogadores por mundo. O código aparece na lista de mundos e no menu de pausa.
               </p>
             </section>
+            <section className="rounded-md border-2 border-border bg-card p-5 shadow-block">
+              <h2 className="font-display text-2xl">Sua skin</h2>
+              <div className="mt-4">
+                <Suspense fallback={<p className="text-sm text-muted-foreground">Carregando…</p>}>
+                  <SkinPicker value={skin} onChange={(v) => saveSkin.mutate(v)} />
+                </Suspense>
+              </div>
+            </section>
           </div>
         </div>
+        <footer className="mt-8 pb-4 text-center text-xs text-muted-foreground">
+          WorldCraft — criado por <span className="font-bold text-foreground">migueldev</span> com{" "}
+          <span className="font-bold text-foreground">Lovable</span>
+        </footer>
       </div>
     </main>
   );
